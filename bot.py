@@ -25,15 +25,17 @@ logging.basicConfig(level=logging.INFO)
 bot = Bot(token=BOT_TOKEN)
 dp = Dispatcher(storage=MemoryStorage())
 
-# Базовые цены (можно менять через команду /admin прямо в Telegram)
+# Базовые цены и тарифы (можно менять через команду /admin прямо в Telegram)
 PRICES = {
-    "minvata_wall": 4500,   # руб/м3
-    "pps_wall": 3800,       # руб/м3
-    "minvata_roof": 3600,   # руб/м3
-    "epps_base": 6800,      # руб/м3
-    "floor_ins": 4200,      # руб/м3
-    "work_wall": 850,       # руб/м2
-    "work_other": 700,      # руб/м2
+    "minvata_wall": 4500.0,   # руб/м3
+    "pps_wall": 3800.0,       # руб/м3
+    "minvata_roof": 3600.0,   # руб/м3
+    "epps_base": 6800.0,      # руб/м3
+    "floor_ins": 4200.0,      # руб/м3
+    "work_wall": 850.0,       # руб/м2
+    "work_other": 700.0,      # руб/м2
+    "tariff_gas": 1.1,        # руб/кВт*ч (магистральный газ)
+    "tariff_elec": 5.5,       # руб/кВт*ч (электроотопление)
 }
 
 # Статистика работы бота
@@ -131,7 +133,7 @@ def admin_kb():
     return ReplyKeyboardMarkup(
         keyboard=[
             [KeyboardButton(text="📊 Обновить статистику")],
-            [KeyboardButton(text="💰 Изменить цены материалов")],
+            [KeyboardButton(text="💰 Изменить цены и тарифы")],
             [KeyboardButton(text="🔙 В главное меню")],
         ],
         resize_keyboard=True,
@@ -143,7 +145,8 @@ def price_keys_kb():
         keyboard=[
             [KeyboardButton(text="Минвата (стены)"), KeyboardButton(text="ППС (стены)")],
             [KeyboardButton(text="Минвата (кровля)"), KeyboardButton(text="ЭППС (фундамент)")],
-            [KeyboardButton(text="Монтаж стен (м²)"), KeyboardButton(text="🔙 В главное меню")],
+            [KeyboardButton(text="Монтаж стен (м²)"), KeyboardButton(text="Тариф: Газ")],
+            [KeyboardButton(text="Тариф: Электричество"), KeyboardButton(text="🔙 В главное меню")],
         ],
         resize_keyboard=True,
     )
@@ -229,22 +232,24 @@ async def cmd_admin(message: types.Message, state: FSMContext):
         f"👥 Уникальных пользователей: <b>{len(STATS['users'])}</b>\n"
         f"🧮 Выполнено расчётов: <b>{STATS['calculations']}</b>\n"
         f"🔥 Оставлено заявок: <b>{STATS['leads']}</b>\n\n"
-        "💵 <b>Текущие расценки в базе:</b>\n"
-        f"• Минвата (стены): {PRICES['minvata_wall']} руб/м³\n"
-        f"• ППС (стены): {PRICES['pps_wall']} руб/м³\n"
-        f"• Минвата (кровля): {PRICES['minvata_roof']} руб/м³\n"
-        f"• ЭППС (фундамент): {PRICES['epps_base']} руб/м³\n"
-        f"• Монтаж стен: {PRICES['work_wall']} руб/м²"
+        "💵 <b>Текущие расценки и тарифы в базе:</b>\n"
+        f"• Минвата (стены): {PRICES['minvata_wall']:g} руб/м³\n"
+        f"• ППС (стены): {PRICES['pps_wall']:g} руб/м³\n"
+        f"• Минвата (кровля): {PRICES['minvata_roof']:g} руб/м³\n"
+        f"• ЭППС (фундамент): {PRICES['epps_base']:g} руб/м³\n"
+        f"• Монтаж стен: {PRICES['work_wall']:g} руб/м²\n"
+        f"• Тариф (Газ): {PRICES['tariff_gas']:g} руб/кВт·ч\n"
+        f"• Тариф (Электричество): {PRICES['tariff_elec']:g} руб/кВт·ч"
     )
     await message.answer(text, parse_mode="HTML", reply_markup=admin_kb())
 
 
-@dp.message(F.text == "💰 Изменить цены материалов")
+@dp.message(F.text == "💰 Изменить цены и тарифы")
 async def admin_choose_price(message: types.Message, state: FSMContext):
     if message.from_user.id != MANAGER_CHAT_ID:
         return
     await state.set_state(AdminStates.choosing_price_key)
-    await message.answer("Выберите позицию, цену которой хотите изменить:", reply_markup=price_keys_kb())
+    await message.answer("Выберите позицию или тариф, который хотите изменить:", reply_markup=price_keys_kb())
 
 
 @dp.message(AdminStates.choosing_price_key)
@@ -257,6 +262,8 @@ async def admin_enter_price(message: types.Message, state: FSMContext):
         "Минвата (кровля)": "minvata_roof",
         "ЭППС (фундамент)": "epps_base",
         "Монтаж стен (м²)": "work_wall",
+        "Тариф: Газ": "tariff_gas",
+        "Тариф: Электричество": "tariff_elec",
     }
     if message.text not in mapping:
         await message.answer("Пожалуйста, выберите позицию кнопкой ниже.")
@@ -266,8 +273,8 @@ async def admin_enter_price(message: types.Message, state: FSMContext):
     await state.update_data(price_key=key, price_title=message.text)
     await state.set_state(AdminStates.entering_new_price)
     await message.answer(
-        f"Текущая цена «{message.text}»: <b>{PRICES[key]} руб.</b>\n"
-        "Введите новую цену (только целое число):",
+        f"Текущее значение «{message.text}»: <b>{PRICES[key]:g} руб.</b>\n"
+        "Введите новое значение (можно дробное, например: 6.2 или 4800):",
         parse_mode="HTML",
         reply_markup=ReplyKeyboardRemove(),
     )
@@ -278,18 +285,18 @@ async def admin_save_price(message: types.Message, state: FSMContext):
     if message.from_user.id != MANAGER_CHAT_ID:
         return
     try:
-        new_val = int(message.text.strip())
+        new_val = float(message.text.strip().replace(",", "."))
         if new_val <= 0 or new_val > 100000:
             raise ValueError
     except ValueError:
-        await message.answer("⚠️ Введите корректное целое число (например: 4800).")
+        await message.answer("⚠️ Введите корректное положительное число (например: 6.2 или 4800).")
         return
 
     data = await state.get_data()
     PRICES[data["price_key"]] = new_val
     await state.clear()
     await message.answer(
-        f"✅ Цена для «{data['price_title']}» обновлена: <b>{new_val} руб.</b>",
+        f"✅ Значение для «{data['price_title']}» обновлено: <b>{new_val:g} руб.</b>",
         parse_mode="HTML",
         reply_markup=admin_kb(),
     )
@@ -434,9 +441,9 @@ async def process_area(message: types.Message, state: FSMContext):
     wall_mat = data.get("wall_material", "")
     wall_thick_label = data.get("wall_thick_label", "Не применимо")
 
-    # Поправка толщины (в мм) от климата и степени утепления региона
+    # Поправка толщины (в мм) от климата и длительности отопительного сезона
     region_delta = 0
-    heating_hours_factor = 1.0  # коэффициент отопительного сезона
+    heating_hours_factor = 1.0
     if region == "Север / Урал / Сибирь":
         region_delta = 50
         heating_hours_factor = 1.35
@@ -506,10 +513,10 @@ async def process_area(message: types.Message, state: FSMContext):
     cost_works = int(round(area * price_work_m2, -2))
     total_cost = cost_materials + cost_works
 
-    # Расчёт экономии на отоплении за сезон (ориентировочно по снижению теплопотерь)
+    # Расчёт экономии на отоплении с учётом тарифов из админ-панели
     saved_kwh_year = int(round(area * 75 * heating_hours_factor * (thickness_mm / 100), -1))
-    saved_rub_gas = int(round(saved_kwh_year * 1.1, -2))      # магистральный газ (~1.1 руб/кВт·ч)
-    saved_rub_elec = int(round(saved_kwh_year * 5.5, -2))     # электрокотёл (~5.5 руб/кВт·ч)
+    saved_rub_gas = int(round(saved_kwh_year * PRICES["tariff_gas"], -2))
+    saved_rub_elec = int(round(saved_kwh_year * PRICES["tariff_elec"], -2))
     payback_elec = round(total_cost / max(1, saved_rub_elec), 1)
     payback_gas = round(total_cost / max(1, saved_rub_gas), 1)
 
@@ -532,8 +539,8 @@ async def process_area(message: types.Message, state: FSMContext):
         f"• <b>ИТОГО: ~{total_cost:,} руб.</b>\n\n"
         f"🔥 <b>Экономия на отоплении в год:</b>\n"
         f"• Снижение теплопотерь: ~{saved_kwh_year:,} кВт·ч/год\n"
-        f"• При газовом отоплении: ~{saved_rub_gas:,} руб/год (окупаемость ~{payback_gas} лет)\n"
-        f"• При электроотоплении: ~{saved_rub_elec:,} руб/год (окупаемость ~{payback_elec} лет)\n\n"
+        f"• Газ ({PRICES['tariff_gas']:g} ₽/кВт·ч): ~{saved_rub_gas:,} руб/год (окупаемость ~{payback_gas} лет)\n"
+        f"• Электричество ({PRICES['tariff_elec']:g} ₽/кВт·ч): ~{saved_rub_elec:,} руб/год (окупаемость ~{payback_elec} лет)\n\n"
         f"💡 <i>Примечание: {note}</i>"
     ).replace(",", " ")
 
